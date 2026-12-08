@@ -130,6 +130,19 @@ def _migrate_accounts_columns(conn) -> None:
         conn.execute(text("ALTER TABLE accounts ADD COLUMN reported_balance FLOAT"))
     if "reported_balance_at" not in cols:
         conn.execute(text("ALTER TABLE accounts ADD COLUMN reported_balance_at DATETIME"))
+    if "reported_ledger_balance" not in cols:
+        conn.execute(text("ALTER TABLE accounts ADD COLUMN reported_ledger_balance FLOAT"))
+        # Unsynced accounts with a stale bank balance: anchor it to today's ledger so every
+        # transaction from here on moves the balance (it no longer stays frozen).
+        conn.execute(
+            text(
+                "UPDATE accounts SET reported_ledger_balance = "
+                "(SELECT COALESCE(SUM(t.amount), 0) FROM transactions t WHERE t.account_id = accounts.id) "
+                "WHERE is_linked = 0 AND reported_balance IS NOT NULL"
+            )
+        )
+    if "budget_category_id" not in cols:
+        conn.execute(text("ALTER TABLE accounts ADD COLUMN budget_category_id INTEGER REFERENCES budget_categories(id)"))
     if "is_robinhood_crypto" not in cols:
         conn.execute(text("ALTER TABLE accounts ADD COLUMN is_robinhood_crypto INTEGER NOT NULL DEFAULT 0"))
     if "is_budget_account" not in cols:

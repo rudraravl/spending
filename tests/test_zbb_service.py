@@ -5,7 +5,7 @@ from unittest import mock
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from db.models import Account, Base, BudgetCategory, BudgetSetting, Category, Subcategory, Transaction
+from db.models import Account, Base, BudgetCategory, BudgetSetting, Category, Subcategory, Transaction, TransferGroup
 from services.zbb_service import (
     assign_amount,
     create_budget_category,
@@ -188,6 +188,63 @@ class TestZbbService(unittest.TestCase):
         out = get_month_overview(self.session, 2026, 3)
         self.assertAlmostEqual(self._row(out, "Food")["activity"], 0.0)
         self.assertAlmostEqual(out["ready_to_assign"], 1000.0)
+
+    def _transfer(self, d, amount, from_id, to_id):
+        group = TransferGroup()
+        self.session.add(group)
+        self.session.flush()
+        for acct, amt in ((from_id, -amount), (to_id, amount)):
+            self.session.add(
+                Transaction(date=d, amount=amt, merchant="t", account_id=acct, is_transfer=True, transfer_group_id=group.id)
+            )
+        self.session.flush()
+
+    def test_transfer_to_unfunded_off_budget_account_comes_out_of_rta_visibly(self):
+        self._transfer(date(2026, 3, 5), 300.0, self.checking_id, self.brokerage_id)
+        out = get_month_overview(self.session, 2026, 3)
+        self.assertAlmostEqual(out["ready_to_assign"], 700.0)
+        self.assertEqual(
+            [(t["account_id"], t["amount"]) for t in out["off_budget_transfers"]], [(self.brokerage_id, -300.0)]
+        )
+        self.assertAlmostEqual(out["totals"]["off_budget_transfers"], -300.0)
+        self.assertEqual(out["totals"]["uncategorized_count"], 0)
+        self.assertIdentity(out)
+
+    def test_transfer_to_funded_off_budget_account_spends_the_envelope(self):
+        invest = create_budget_category(self.session, name="Investing", funded_account_ids=[self.brokerage_id])
+        self.assertEqual(invest["funded_account_ids"], [self.brokerage_id])
+        assign_amount(self.session, 2026, 3, int(invest["id"]), 500.0)
+        rta0 = get_month_overview(self.session, 2026, 3)["ready_to_assign"]
+        self._transfer(date(2026, 3, 5), 300.0, self.checking_id, self.brokerage_id)
+        out = get_month_overview(self.session, 2026, 3)
+        self.assertAlmostEqual(out["ready_to_assign"], rta0)
+        self.assertAlmostEqual(self._row(out, "Investing")["activity"], -300.0)
+        self.assertAlmostEqual(self._row(out, "Investing")["available"], 200.0)
+        self.assertEqual(out["off_budget_transfers"], [])
+        self.assertIdentity(out)
+        # Money coming back from the brokerage refills the envelope.
+        self._transfer(date(2026, 3, 9), 100.0, self.brokerage_id, self.checking_id)
+        out = get_month_overview(self.session, 2026, 3)
+        self.assertAlmostEqual(self._row(out, "Investing")["available"], 300.0)
+        self.assertIdentity(out)
+
+    def test_transfers_between_budget_accounts_still_change_nothing(self):
+        invest = create_budget_category(self.session, name="Investing", funded_account_ids=[self.brokerage_id])
+        self._transfer(date(2026, 3, 5), 300.0, self.checking_id, self.visa_id)
+        out = get_month_overview(self.session, 2026, 3)
+        self.assertAlmostEqual(out["ready_to_assign"], 1000.0)
+        self.assertAlmostEqual(self._row(out, "Investing")["activity"], 0.0)
+
+    def test_funded_accounts_must_be_off_budget_and_clear_on_delete(self):
+        with self.assertRaises(ValueError):
+            create_budget_category(self.session, name="Bad", funded_account_ids=[self.checking_id])
+        invest = create_budget_category(self.session, name="Investing", funded_account_ids=[self.brokerage_id])
+        out = update_budget_category(self.session, int(invest["id"]), funded_account_ids=[])
+        self.assertEqual(out["funded_account_ids"], [])
+        update_budget_category(self.session, int(invest["id"]), funded_account_ids=[self.brokerage_id])
+        delete_budget_category(self.session, int(invest["id"]))
+        self.session.expire_all()
+        self.assertIsNone(self.session.get(Account, self.brokerage_id).budget_category_id)
 
     def test_over_assigning_is_allowed_and_shows_negative_rta(self):
         out = assign_amount(self.session, 2026, 3, self._food(), 1200.0)

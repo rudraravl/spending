@@ -318,6 +318,7 @@ class ZbbCategoryRowOut(BaseModel):
     underfunded: float = 0.0
     last_month_assigned: float = 0.0
     avg_spent: float = 0.0
+    funded_account_ids: list[int] = []
 
 
 class ZbbAccountOut(BaseModel):
@@ -338,12 +339,26 @@ class ZbbMonthTotalsOut(BaseModel):
     underfunded: float
     reset_overspending: float
     uncategorized_count: int
+    off_budget_transfers: float = 0.0
 
 
 class ZbbUnbudgetedOut(BaseModel):
     txn_category_id: int | None = None
     txn_category_name: str
     amount: float
+
+
+class ZbbOffBudgetTransferOut(BaseModel):
+    account_id: int
+    account_name: str
+    amount: float
+
+
+class ZbbOffBudgetAccountOut(BaseModel):
+    id: int
+    name: str
+    type: str
+    budget_category_id: int | None = None
 
 
 class ZbbMonthOut(BaseModel):
@@ -361,6 +376,8 @@ class ZbbMonthOut(BaseModel):
     accounts: list[ZbbAccountOut]
     totals: ZbbMonthTotalsOut
     unbudgeted: list[ZbbUnbudgetedOut]
+    off_budget_transfers: list[ZbbOffBudgetTransferOut] = []
+    off_budget_accounts: list[ZbbOffBudgetAccountOut] = []
     rows: list[ZbbCategoryRowOut]
 
 
@@ -425,6 +442,7 @@ class BudgetCategoryOut(BaseModel):
     txn_category_name: str | None = None
     txn_subcategory_name: str | None = None
     monthly_target: float | None = None
+    funded_account_ids: list[int] = []
 
 
 class BudgetCategoryCreateIn(BaseModel):
@@ -432,6 +450,7 @@ class BudgetCategoryCreateIn(BaseModel):
     txn_category_id: int | None = None
     txn_subcategory_id: int | None = None
     monthly_target: float | None = None
+    funded_account_ids: list[int] | None = None
 
 
 class BudgetCategoryUpdateIn(BaseModel):
@@ -441,6 +460,8 @@ class BudgetCategoryUpdateIn(BaseModel):
     txn_category_id: int | None = None
     txn_subcategory_id: int | None = None
     monthly_target: float | None = None
+    # Off-budget accounts whose incoming transfers come out of this envelope (replaces the set).
+    funded_account_ids: list[int] | None = None
 
 
 # --- Investments / portfolio ---

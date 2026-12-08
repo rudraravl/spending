@@ -42,17 +42,45 @@ def account_ledger_balance(session: Session, account_id: int) -> float:
     return float(total) if total is not None else 0.0
 
 
-def account_display_balance(session: Session, account: Account) -> tuple[float, float]:
+def _display_balance(account: Account, ledger: float) -> float:
     """
-    Returns (display_balance, ledger_balance).
+    What the app shows as the account's current balance.
 
-    If reported_balance is set (e.g. bank/provider sync), display_balance is that
-    value; otherwise both match the ledger sum.
+    * No bank-reported balance: the ledger sum.
+    * Synced (linked) account: the bank-reported balance, which the bank keeps current.
+    * Not synced but has a last-known balance: that balance moved by every ledger change since it
+      was recorded, so CSV imports and manual entries keep it current instead of it freezing.
     """
+    if account.reported_balance is None:
+        return ledger
+    reported = float(account.reported_balance)
+    if not account.is_linked and account.reported_ledger_balance is not None:
+        return reported + ledger - float(account.reported_ledger_balance)
+    return reported
+
+
+def record_reported_balance(
+    session: Session, account: Account, balance: float, at: datetime | None = None
+) -> None:
+    """Set the account's known-correct balance as of now, anchored to its current ledger."""
+    session.flush()
+    account.reported_balance = float(balance)
+    account.reported_balance_at = at or datetime.now(timezone.utc)
+    account.reported_ledger_balance = account_ledger_balance(session, int(account.id))
+
+
+def anchor_reported_balance_to_ledger(session: Session, account: Account) -> None:
+    """Call when an account stops syncing: its last bank balance becomes the starting point."""
+    if account.reported_balance is None:
+        return
+    session.flush()
+    account.reported_ledger_balance = account_ledger_balance(session, int(account.id))
+
+
+def account_display_balance(session: Session, account: Account) -> tuple[float, float]:
+    """Returns (display_balance, ledger_balance); see _display_balance."""
     ledger = account_ledger_balance(session, account.id)
-    if account.reported_balance is not None:
-        return (float(account.reported_balance), ledger)
-    return (ledger, ledger)
+    return (_display_balance(account, ledger), ledger)
 
 
 def display_balances_by_account(session: Session) -> dict[int, float]:
@@ -63,12 +91,7 @@ def display_balances_by_account(session: Session) -> dict[int, float]:
         .group_by(Transaction.account_id)
         .all()
     }
-    return {
-        int(acct.id): (
-            float(acct.reported_balance) if acct.reported_balance is not None else ledger.get(int(acct.id), 0.0)
-        )
-        for acct in session.query(Account).all()
-    }
+    return {int(acct.id): _display_balance(acct, ledger.get(int(acct.id), 0.0)) for acct in session.query(Account).all()}
 
 
 def reconcile_account_type_change(

@@ -10,7 +10,7 @@ Handles:
 
 from typing import List, Optional, NamedTuple
 import pandas as pd
-from datetime import datetime, timezone
+
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from db.models import Transaction, Account, Category, Subcategory
@@ -23,7 +23,7 @@ from adapters.citi_adapter import CitiAdapter
 from adapters.chase_adapter import ChaseCreditCardAdapter, ChaseCheckingAdapter
 from adapters.capital_one_adapter import CapitalOneAdapter
 from services.rule_service import apply_rules_to_transaction, list_rules
-from services.account_service import ASSET_ACCOUNT_TYPES
+from services.account_service import ASSET_ACCOUNT_TYPES, record_reported_balance
 
 
 # Adapter registry
@@ -164,8 +164,7 @@ def import_csv(
     # Bank-reported balance from CSV (checking/savings/cash/investment only)
     reported = adapter.reported_balance_from_import(file_path)
     if reported is not None and account.type in ASSET_ACCOUNT_TYPES:
-        account.reported_balance = float(reported)
-        account.reported_balance_at = datetime.now(timezone.utc)
+        record_reported_balance(session, account, float(reported))
 
     session.commit()
 

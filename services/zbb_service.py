@@ -15,6 +15,10 @@ Core identity, which always holds for the RTA horizon month:
 * Income (the Income category) is not an envelope: it raises cash, and therefore Ready to Assign.
 * Spending in categories that have no envelope ("unbudgeted") lowers cash without lowering any
   envelope, so it comes straight out of Ready to Assign.
+* Transfers between two budget accounts (card payments, moving cash) change nothing. A transfer
+  from a budget account to an off-budget account (a brokerage, say) is money leaving the budget:
+  it is activity in the envelope that off-budget account is funded from (Account.budget_category_id),
+  or, when none is chosen, it comes out of Ready to Assign like unbudgeted spending.
 * Overspending: in ``strict`` mode a negative Available carries into the next month's envelope; in
   ``flexible`` mode (YNAB's default) the envelope resets to $0 next month and the identity
   automatically takes the overspent amount out of Ready to Assign.
@@ -34,7 +38,7 @@ from datetime import date
 from typing import Iterable
 
 from sqlalchemy import func, union_all
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from db.models import (
     Account,
@@ -199,14 +203,38 @@ def _envelope_out(bc: BudgetCategory, names: dict[str, dict[int, str]]) -> dict[
         "txn_category_name": names["cat"].get(tcid) if tcid is not None else None,
         "txn_subcategory_name": names["sub"].get(tsid) if tsid is not None else None,
         "monthly_target": float(bc.monthly_target) if bc.monthly_target is not None else None,
+        "funded_account_ids": names["funded"].get(int(bc.id), []),
     }
 
 
-def _category_names(session: Session) -> dict[str, dict[int, str]]:
+def _category_names(session: Session) -> dict[str, dict]:
+    funded: dict[int, list[int]] = defaultdict(list)
+    for aid, bcid in (
+        session.query(Account.id, Account.budget_category_id)
+        .filter(Account.budget_category_id.isnot(None), Account.is_budget_account.is_(False))
+        .order_by(Account.name.asc())
+    ):
+        funded[int(bcid)].append(int(aid))
     return {
         "cat": {int(i): str(n) for i, n in session.query(Category.id, Category.name).all()},
         "sub": {int(i): str(n) for i, n in session.query(Subcategory.id, Subcategory.name).all()},
+        "funded": dict(funded),
     }
+
+
+def _set_funded_accounts(session: Session, bc: BudgetCategory, account_ids: Iterable[int] | None) -> None:
+    """Make exactly these off-budget accounts draw their incoming transfers from this envelope."""
+    wanted = {int(a) for a in (account_ids or [])}
+    accounts = session.query(Account).filter(Account.id.in_(wanted)).all() if wanted else []
+    if len(accounts) != len(wanted):
+        raise ValueError("Account not found")
+    if any(a.is_budget_account for a in accounts):
+        raise ValueError("Only off-budget accounts can be funded from an envelope")
+    for a in session.query(Account).filter(Account.budget_category_id == int(bc.id)).all():
+        if int(a.id) not in wanted:
+            a.budget_category_id = None
+    for a in accounts:
+        a.budget_category_id = int(bc.id)
 
 
 def list_budget_categories(session: Session) -> list[dict[str, object]]:
@@ -273,6 +301,7 @@ def create_budget_category(
     txn_category_id: int | None = None,
     txn_subcategory_id: int | None = None,
     monthly_target: float | None = None,
+    funded_account_ids: Iterable[int] | None = None,
 ) -> dict[str, object]:
     _ensure_seeded_envelopes(session)  # otherwise this envelope would suppress first-run seeding
     clean = name.strip()
@@ -291,6 +320,9 @@ def create_budget_category(
     )
     session.add(row)
     session.flush()
+    if funded_account_ids:
+        _set_funded_accounts(session, row, funded_account_ids)
+        session.flush()
     return _get_budget_category_out(session, int(row.id))
 
 
@@ -305,6 +337,7 @@ def update_budget_category(
     txn_category_id: int | None | object = _UNSET,
     txn_subcategory_id: int | None | object = _UNSET,
     monthly_target: float | None | object = _UNSET,
+    funded_account_ids: Iterable[int] | None | object = _UNSET,
 ) -> dict[str, object]:
     """Only fields that are passed change (pass None explicitly to clear a mapping or target)."""
     row = session.query(BudgetCategory).filter(BudgetCategory.id == int(budget_category_id)).first()
@@ -334,6 +367,8 @@ def update_budget_category(
         row.txn_subcategory_id = new_sub
     if monthly_target is not _UNSET:
         row.monthly_target = _clean_target(monthly_target)  # type: ignore[arg-type]
+    if funded_account_ids is not _UNSET:
+        _set_funded_accounts(session, row, funded_account_ids)  # type: ignore[arg-type]
     session.flush()
     return _get_budget_category_out(session, int(row.id))
 
@@ -346,6 +381,9 @@ def delete_budget_category(session: Session, budget_category_id: int) -> None:
         raise ValueError("System budget categories cannot be deleted")
     session.query(CategoryBudget).filter(CategoryBudget.budget_category_id == int(row.id)).delete(
         synchronize_session=False
+    )
+    session.query(Account).filter(Account.budget_category_id == int(row.id)).update(
+        {Account.budget_category_id: None}, synchronize_session=False
     )
     session.delete(row)
     session.flush()
@@ -403,12 +441,39 @@ def _txn_rows(
     ]
 
 
+def _off_budget_transfer_rows(
+    session: Session, account_ids: list[int], start: date, end: date
+) -> list[tuple[date, int, float]]:
+    """(date, off-budget account, amount on the budget side) for transfers that cross the budget's edge."""
+    if not account_ids:
+        return []
+    other = aliased(Transaction)
+    other_acct = aliased(Account)
+    rows = (
+        session.query(Transaction.date, other.account_id, Transaction.amount)
+        .join(other, (other.transfer_group_id == Transaction.transfer_group_id) & (other.id != Transaction.id))
+        .join(other_acct, other_acct.id == other.account_id)
+        .filter(Transaction.is_transfer.is_(True))
+        .filter(Transaction.transfer_group_id.isnot(None))
+        .filter(Transaction.account_id.in_(account_ids))
+        .filter(other_acct.is_budget_account.is_(False))
+        .filter(Transaction.date >= start, Transaction.date <= end)
+        .all()
+    )
+    return [
+        (d if isinstance(d, date) else date.fromisoformat(str(d)[:10]), int(aid), float(a or 0.0))
+        for d, aid, a in rows
+    ]
+
+
 @dataclass
 class _MonthLedger:
     activity: dict[int, float]
     income: float = 0.0
     unbudgeted: dict[int | None, float] | None = None
     uncategorized_count: int = 0
+    # Off-budget account -> net transferred to it with no envelope chosen (negative = money out).
+    off_budget: dict[int, float] | None = None
 
 
 def _ledger_by_month(
@@ -434,7 +499,9 @@ def _ledger_by_month(
         else None
     )
 
-    out: dict[YM, _MonthLedger] = defaultdict(lambda: _MonthLedger(activity=defaultdict(float), unbudgeted=defaultdict(float)))
+    out: dict[YM, _MonthLedger] = defaultdict(
+        lambda: _MonthLedger(activity=defaultdict(float), unbudgeted=defaultdict(float), off_budget=defaultdict(float))
+    )
     for d, cid, sid, amount in _txn_rows(session, account_ids, _month_bounds(*start)[0], _month_bounds(*end)[1]):
         led = out[(d.year, d.month)]
         if cid is None or (sid is not None and sid == uncategorized_sid):
@@ -447,6 +514,24 @@ def _ledger_by_month(
             env = by_cat.get(cid)
         if env is None:
             led.unbudgeted[cid] += amount  # type: ignore[index]
+        else:
+            led.activity[env] += amount
+
+    env_ids = {int(bc.id) for bc in envelopes}
+    funding = {
+        int(aid): int(bcid)
+        for aid, bcid in session.query(Account.id, Account.budget_category_id).filter(
+            Account.budget_category_id.isnot(None)
+        )
+        if int(bcid) in env_ids
+    }
+    for d, off_acct, amount in _off_budget_transfer_rows(
+        session, account_ids, _month_bounds(*start)[0], _month_bounds(*end)[1]
+    ):
+        led = out[(d.year, d.month)]
+        env = funding.get(off_acct)
+        if env is None:
+            led.off_budget[off_acct] += amount  # type: ignore[index]
         else:
             led.activity[env] += amount
     return out
@@ -584,6 +669,15 @@ def get_month_overview(session: Session, year: int, month: int) -> dict[str, obj
         for cid, amt in sorted((led.unbudgeted or {}).items(), key=lambda kv: kv[1])
         if abs(amt) > _EPS
     ] if led and not before_start else []
+    off_budget_accounts = (
+        session.query(Account).filter(Account.is_budget_account.is_(False)).order_by(Account.name.asc()).all()
+    )
+    off_budget_names = {int(a.id): str(a.name) for a in off_budget_accounts}
+    off_budget_transfers = [
+        {"account_id": aid, "account_name": off_budget_names.get(aid, "Account"), "amount": amt}
+        for aid, amt in sorted((led.off_budget or {}).items(), key=lambda kv: kv[1])
+        if abs(amt) > _EPS
+    ] if led and not before_start else []
     overspent = [r for r in out_rows if float(r["available"]) < -_EPS]  # type: ignore[arg-type]
 
     return {
@@ -608,6 +702,7 @@ def get_month_overview(session: Session, year: int, month: int) -> dict[str, obj
             "available": sum(float(r["available"]) for r in out_rows),  # type: ignore[arg-type]
             "income": float(led.income) if led and not before_start else 0.0,
             "unbudgeted": sum(float(u["amount"]) for u in unbudgeted),  # type: ignore[arg-type]
+            "off_budget_transfers": sum(float(u["amount"]) for u in off_budget_transfers),  # type: ignore[arg-type]
             "overspent": sum(-float(r["available"]) for r in overspent),  # type: ignore[arg-type]
             "overspent_count": len(overspent),
             "underfunded": sum(float(r["underfunded"]) for r in out_rows),  # type: ignore[arg-type]
@@ -615,6 +710,16 @@ def get_month_overview(session: Session, year: int, month: int) -> dict[str, obj
             "uncategorized_count": led.uncategorized_count if led and not before_start else 0,
         },
         "unbudgeted": unbudgeted,
+        "off_budget_transfers": off_budget_transfers,
+        "off_budget_accounts": [
+            {
+                "id": int(a.id),
+                "name": str(a.name),
+                "type": str(a.type),
+                "budget_category_id": int(a.budget_category_id) if a.budget_category_id is not None else None,
+            }
+            for a in off_budget_accounts
+        ],
         "rows": out_rows,
     }
 
@@ -646,7 +751,7 @@ def _get_or_create_row(session: Session, year: int, month: int, budget_category_
     )
     if not row:
         # category_id is a legacy NOT NULL column; any valid category id satisfies it.
-        legacy_cid = bc.txn_category_id or session.query(Category.id).order_by(Category.id.asc()).scalar()
+        legacy_cid = bc.txn_category_id or session.query(Category.id).order_by(Category.id.asc()).limit(1).scalar()
         if legacy_cid is None:
             raise ValueError("At least one transaction category is required")
         row = CategoryBudget(

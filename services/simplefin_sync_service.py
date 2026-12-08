@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from urllib.parse import urlparse
 
 from db.models import Account, SimpleFINConnection, SimpleFINSyncRun, Transaction
+from services.account_service import anchor_reported_balance_to_ledger
 from services.encryption import decrypt, encrypt
 from services.import_service import ensure_category, ensure_subcategory
 from services.investment_snapshot_service import record_investment_snapshot
@@ -464,6 +465,7 @@ def delete_connection(session: Session, connection_id: int) -> None:
         acct.provider = None
         acct.external_id = None
         acct.institution_name = None
+        anchor_reported_balance_to_ledger(session, acct)
     session.delete(conn)
     session.commit()
     _LATEST_ACCOUNTS_SNAPSHOT_PATH.unlink(missing_ok=True)
@@ -690,6 +692,7 @@ def unlink_account(
     acct.provider = None
     acct.external_id = None
     acct.institution_name = None
+    anchor_reported_balance_to_ledger(session, acct)
     session.commit()
     session.refresh(acct)
     return acct

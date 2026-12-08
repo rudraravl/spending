@@ -68,6 +68,13 @@ class Account(Base):
     # Bank/custodian-reported balance (e.g. top-of-export Balance on checking CSV imports)
     reported_balance = Column(Float, nullable=True)
     reported_balance_at = Column(DateTime, nullable=True)
+    # Ledger sum (Σ transaction amounts) at the moment reported_balance was last known to be right.
+    # Once an account is not synced, its balance is reported_balance plus every ledger change since,
+    # so CSV imports and manual edits keep moving it instead of leaving it frozen.
+    reported_ledger_balance = Column(Float, nullable=True)
+    # Off-budget accounts only: the envelope that money transferred in from budget accounts comes
+    # out of (e.g. a brokerage funded from the Investments envelope). None = Ready to Assign.
+    budget_category_id = Column(Integer, ForeignKey("budget_categories.id", ondelete="SET NULL", use_alter=True), nullable=True)
     # Robinhood (SimpleFIN) may expose crypto as a separate "Crypto (####)" account; treat as positions-only.
     is_robinhood_crypto = Column(Boolean, nullable=False, server_default="0", default=False)
     # Budget accounts are included in the liquid pool for zero-based budgeting.
@@ -418,7 +425,7 @@ class BudgetCategory(Base):
         nullable=False,
     )
 
-    linked_account = relationship("Account")
+    linked_account = relationship("Account", foreign_keys=[linked_account_id])
     txn_category = relationship("Category", foreign_keys=[txn_category_id])
     txn_subcategory = relationship("Subcategory", foreign_keys=[txn_subcategory_id])
 

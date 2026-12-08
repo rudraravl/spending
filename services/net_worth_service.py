@@ -132,6 +132,11 @@ def _build_account_models(session: Session) -> list[_AccountModel]:
             continue
         txns_by_account[account_id].append((transfer_start.get(group_id, day), float(amount)))
 
+    txns_by_account_ledger: dict[int, float] = {
+        int(aid): float(total or 0.0)
+        for aid, total in session.query(Transaction.account_id, func.sum(Transaction.amount)).group_by(Transaction.account_id)
+    }
+
     snapshots_by_account: dict[int, dict[date, float]] = defaultdict(dict)
     for account_id, captured_at, value in (
         session.query(
@@ -152,9 +157,17 @@ def _build_account_models(session: Session) -> list[_AccountModel]:
         if account_id in investment_ids:
             anchors.update(snapshots_by_account.get(account_id, {}))
         if account.reported_balance is not None:
-            reported_day = local_date(account.reported_balance_at) if account.reported_balance_at else date.today()
-            if not anchors or reported_day >= max(anchors):
-                anchors[reported_day] = float(account.reported_balance)
+            if account_id not in investment_ids and not account.is_linked and account.reported_ledger_balance is not None:
+                # Unsynced: the balance tracks every ledger change since the last known
+                # balance (see display_balances_by_account), so anchor today's value to it.
+                ledger_now = txns_by_account_ledger.get(account_id, 0.0)
+                anchors[date.today()] = (
+                    float(account.reported_balance) + ledger_now - float(account.reported_ledger_balance)
+                )
+            else:
+                reported_day = local_date(account.reported_balance_at) if account.reported_balance_at else date.today()
+                if not anchors or reported_day >= max(anchors):
+                    anchors[reported_day] = float(account.reported_balance)
         models.append(
             _AccountModel(
                 currency=str(account.currency or "USD"),
@@ -192,7 +205,8 @@ def _source_signature(session: Session, today: date) -> str:
         .one()
     )
     accounts = session.query(
-        Account.id, Account.type, Account.currency, Account.reported_balance, Account.reported_balance_at
+        Account.id, Account.type, Account.currency, Account.reported_balance, Account.reported_balance_at,
+        Account.reported_ledger_balance, Account.is_linked,
     ).order_by(Account.id).all()
     parts = [today.isoformat(), repr(tuple(txn)), repr(tuple(snaps)), repr(tuple(flows)), repr([tuple(a) for a in accounts])]
     return hashlib.sha1("|".join(parts).encode()).hexdigest()

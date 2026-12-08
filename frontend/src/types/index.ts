@@ -17,6 +17,8 @@ export type {
   ZbbQuickAssignStrategy,
   ZbbRolloverMode,
   ZbbRolloverSettingOut,
+  ZbbOffBudgetAccountOut,
+  ZbbOffBudgetTransferOut,
   ZbbUnbudgetedOut,
 } from './budget'
 

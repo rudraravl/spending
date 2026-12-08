@@ -7,6 +7,7 @@ import { getTransactions } from '@/api/transactions'
 import ConfirmDialog from '@/components/ConfirmDialog'
 import InlineRename from '@/components/InlineRename'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -104,6 +105,7 @@ function EnvelopeDetails({ data, row, api, readOnly, onClose }: Props & { row: Z
 
         <TargetEditor row={row} api={api} />
         <LinkEditor row={row} api={api} />
+        <FundedAccountsEditor data={data} row={row} api={api} />
         <EnvelopeTransactions data={data} row={row} />
 
         <div className="border-t pt-4">
@@ -242,6 +244,68 @@ function LinkEditor({ row, api }: { row: ZbbCategoryRowOut; api: BudgetMonthApi 
             }
           >
             Save link
+          </Button>
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
+function FundedAccountsEditor({ data, row, api }: { data: ZbbMonthOut; row: ZbbCategoryRowOut; api: BudgetMonthApi }) {
+  const [picked, setPicked] = useState(() => new Set(row.funded_account_ids))
+  const accounts = data.off_budget_accounts
+  if (accounts.length === 0) return null
+  const saved = new Set(row.funded_account_ids)
+  const changed = picked.size !== saved.size || [...picked].some((id) => !saved.has(id))
+  const owner = (envId: number | null) =>
+    envId != null && envId !== row.category_id ? data.rows.find((r) => r.category_id === envId)?.category_name : undefined
+
+  return (
+    <section className="space-y-2">
+      <p className="eyebrow">Pays for transfers to</p>
+      <p className="text-xs text-muted-foreground">
+        Money you move from a budget account into one of these accounts (like a brokerage) comes out of this envelope.
+      </p>
+      <ul className="space-y-1.5">
+        {accounts.map((a) => {
+          const other = owner(a.budget_category_id)
+          return (
+            <li key={a.id}>
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox
+                  checked={picked.has(a.id)}
+                  onCheckedChange={(v) =>
+                    setPicked((prev) => {
+                      const next = new Set(prev)
+                      if (v === true) next.add(a.id)
+                      else next.delete(a.id)
+                      return next
+                    })
+                  }
+                />
+                <span>{a.name}</span>
+                {other && !picked.has(a.id) ? (
+                  <span className="text-xs text-muted-foreground">· paid by {other}</span>
+                ) : null}
+              </label>
+            </li>
+          )
+        })}
+      </ul>
+      {changed ? (
+        <div className="flex justify-end">
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={api.updateEnvelope.isPending}
+            onClick={() =>
+              api.updateEnvelope.mutate(
+                { id: row.category_id, body: { funded_account_ids: [...picked] } },
+                { onError: (e) => toast.error(e.message), onSuccess: () => toast.success('Saved') },
+              )
+            }
+          >
+            Save
           </Button>
         </div>
       ) : null}

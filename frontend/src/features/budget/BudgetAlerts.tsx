@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
-import { AlertTriangle, History, Info, Tag } from 'lucide-react'
+import { AlertTriangle, ArrowRightLeft, History, Info, Tag } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
 import type { ZbbMonthOut } from '@/types'
 import { cents, monthLabel, usd } from './budgetUtils'
@@ -11,11 +12,13 @@ type Props = {
   onShowOverspent: () => void
   onCreateEnvelope: (txnCategoryId: number, name: string) => void
   onFreshStart: () => void
+  /** Make an envelope pay for transfers into this off-budget account. */
+  onFundAccount: (accountId: number, envelopeId: number) => void
   pending: boolean
 }
 
 /** Only the things that need attention this month; nothing renders when the budget is healthy. */
-export default function BudgetAlerts({ data, onShowOverspent, onCreateEnvelope, onFreshStart, pending }: Props) {
+export default function BudgetAlerts({ data, onShowOverspent, onCreateEnvelope, onFreshStart, onFundAccount, pending }: Props) {
   const t = data.totals
   const carriedDebt = data.rows.reduce((n, r) => n + Math.min(0, r.rollover), 0)
   const items: ReactNode[] = []
@@ -76,6 +79,46 @@ export default function BudgetAlerts({ data, onShowOverspent, onCreateEnvelope, 
                 </span>
               ),
             )}
+          </div>
+        </div>
+      </Alert>,
+    )
+  }
+
+  if (data.off_budget_transfers.length > 0) {
+    const out = t.off_budget_transfers < 0
+    items.push(
+      <Alert key="offbudget" tone="warning" icon={<ArrowRightLeft className="h-4 w-4" />}>
+        <div className="min-w-0 space-y-1.5">
+          <p>
+            <strong>
+              {usd(Math.abs(t.off_budget_transfers))} moved {out ? 'out of' : 'into'} your budget accounts.
+            </strong>{' '}
+            {out
+              ? 'No envelope pays for it, so it came straight out of Ready to Assign.'
+              : 'No envelope takes it, so it went to Ready to Assign.'}{' '}
+            Pick the envelope that pays for each account and its transfers will come out of that envelope.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {data.off_budget_transfers.map((x) => (
+              <div key={x.account_id} className="flex items-center gap-1.5 text-xs">
+                <span className="text-muted-foreground">
+                  {x.amount < 0 ? 'To' : 'From'} {x.account_name} ({usd(x.amount)})
+                </span>
+                <Select onValueChange={(v) => onFundAccount(x.account_id, Number(v))} disabled={pending}>
+                  <SelectTrigger className="h-7 w-40 text-xs" aria-label={`Envelope for ${x.account_name}`}>
+                    <SelectValue placeholder="Pay from…" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {data.rows.map((r) => (
+                      <SelectItem key={r.category_id} value={String(r.category_id)}>
+                        {r.category_name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ))}
           </div>
         </div>
       </Alert>,

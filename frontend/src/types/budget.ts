@@ -15,6 +15,8 @@ export type ZbbCategoryRowOut = {
   underfunded: number
   last_month_assigned: number
   avg_spent: number
+  /** Off-budget accounts whose incoming transfers come out of this envelope. */
+  funded_account_ids: number[]
 }
 
 export type ZbbAccountOut = {
@@ -37,6 +39,21 @@ export type ZbbMonthTotalsOut = {
   /** Flexible mode: last month's overspending that reset to $0 and came out of Ready to Assign. */
   reset_overspending: number
   uncategorized_count: number
+  /** Net moved to off-budget accounts that no envelope pays for (negative = money out). */
+  off_budget_transfers: number
+}
+
+export type ZbbOffBudgetTransferOut = {
+  account_id: number
+  account_name: string
+  amount: number
+}
+
+export type ZbbOffBudgetAccountOut = {
+  id: number
+  name: string
+  type: string
+  budget_category_id: number | null
 }
 
 export type ZbbUnbudgetedOut = {
@@ -62,6 +79,8 @@ export type ZbbMonthOut = {
   accounts: ZbbAccountOut[]
   totals: ZbbMonthTotalsOut
   unbudgeted: ZbbUnbudgetedOut[]
+  off_budget_transfers: ZbbOffBudgetTransferOut[]
+  off_budget_accounts: ZbbOffBudgetAccountOut[]
   rows: ZbbCategoryRowOut[]
 }
 
@@ -101,6 +120,7 @@ export type BudgetCategoryOut = {
   txn_category_name?: string | null
   txn_subcategory_name?: string | null
   monthly_target?: number | null
+  funded_account_ids?: number[]
 }
 
 export type BudgetCategoryIn = {
@@ -108,4 +128,5 @@ export type BudgetCategoryIn = {
   txn_category_id?: number | null
   txn_subcategory_id?: number | null
   monthly_target?: number | null
+  funded_account_ids?: number[] | null
 }

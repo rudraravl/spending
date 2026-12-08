@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Plus, Settings2, Wand2 } from 'lucide-react'
+import { toast } from 'sonner'
 import PageHeader from '@/components/PageHeader'
 import PageTip from '@/features/onboarding/PageTip'
 import { Button } from '@/components/ui/button'
@@ -166,6 +167,20 @@ export default function BudgetsPage() {
               onShowOverspent={() => setFilter('overspent')}
               onCreateEnvelope={(id, name) => setNewEnvelope({ name, txnCategoryId: id })}
               onFreshStart={startHere}
+              onFundAccount={(accountId, envelopeId) => {
+                const env = data.rows.find((r) => r.category_id === envelopeId)
+                if (!env) return
+                api.updateEnvelope.mutate(
+                  {
+                    id: envelopeId,
+                    body: { funded_account_ids: [...new Set([...env.funded_account_ids, accountId])] },
+                  },
+                  {
+                    onError: (e) => toast.error(e.message),
+                    onSuccess: () => toast.success(`Transfers now come out of ${env.category_name}`),
+                  },
+                )
+              }}
             />
           )}
 

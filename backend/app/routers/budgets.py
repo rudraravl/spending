@@ -171,6 +171,7 @@ def post_zbb_category(
             txn_category_id=payload.txn_category_id,
             txn_subcategory_id=payload.txn_subcategory_id,
             monthly_target=payload.monthly_target,
+            funded_account_ids=payload.funded_account_ids,
         )
         session.commit()
         return BudgetCategoryOut(**created)

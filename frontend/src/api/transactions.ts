@@ -87,3 +87,15 @@ export const getTransactionSplits = <T,>(txnId: number) => apiGet<T>(`/api/trans
 export const putTransactionSplits = <T,>(txnId: number, payload: unknown) =>
   apiPutJson<T>(`/api/transactions/${txnId}/splits`, payload)
 
+
+export type TransactionBulkUpdate = {
+  transaction_ids: number[]
+  /** Set together with subcategory_id, or leave both out to keep each row's category. */
+  category_id?: number
+  subcategory_id?: number
+  add_tag_ids?: number[]
+  remove_tag_ids?: number[]
+}
+
+export const bulkUpdateTransactions = (payload: TransactionBulkUpdate) =>
+  apiPostJson<{ updated: number; skipped_transfers: number }>('/api/transactions/bulk-update', payload)

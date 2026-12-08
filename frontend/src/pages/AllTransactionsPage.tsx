@@ -68,6 +68,8 @@ export default function AllTransactionsPage() {
             onProcessRowUpdate={table.processRowUpdate}
             onSaveEdits={table.saveDirtyEdits}
             onDeleteSelected={table.deleteSelected}
+            onBulkUpdate={table.bulkUpdateSelected}
+            bulkUpdatePending={table.bulkUpdatePending}
             onLinkCardPayment={table.linkCardPayment}
             onUnlinkTransfer={table.unlinkTransfer}
             getSelectedIds={table.getSelectedIds}

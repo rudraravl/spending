@@ -273,6 +273,81 @@ def assign_tags(
     return transaction
 
 
+def bulk_update_transactions(
+    session: Session,
+    transaction_ids: List[int],
+    *,
+    category_id: Optional[int] = None,
+    subcategory_id: Optional[int] = None,
+    add_tag_ids: Iterable[int] = (),
+    remove_tag_ids: Iterable[int] = (),
+) -> dict:
+    """
+    Apply one category/subcategory and/or tag change to many transactions at once.
+
+    - category_id and subcategory_id go together; the subcategory must belong to the category.
+      Transfers keep their category (it isn't meaningful for them) and are counted as skipped.
+    - Tags in add_tag_ids are added and tags in remove_tag_ids removed; other tags are kept.
+    All changes commit together, or none do.
+    """
+    ids = list(dict.fromkeys(transaction_ids))
+    if not ids:
+        raise ValueError("No transactions selected")
+    add_ids = set(add_tag_ids)
+    remove_ids = set(remove_tag_ids)
+    if add_ids & remove_ids:
+        raise ValueError("A tag can't be both added and removed")
+    if (category_id is None) != (subcategory_id is None):
+        raise ValueError("Category and subcategory must be set together")
+    if category_id is None and not add_ids and not remove_ids:
+        raise ValueError("Nothing to change")
+
+    if category_id is not None:
+        category = session.get(Category, category_id)
+        if category is None:
+            raise ValueError(f"Category with id {category_id} does not exist")
+        subcategory = session.get(Subcategory, subcategory_id)
+        if subcategory is None:
+            raise ValueError(f"Subcategory with id {subcategory_id} does not exist")
+        if subcategory.category_id != category_id:
+            raise ValueError(
+                f"Subcategory '{subcategory.name}' does not belong to category '{category.name}'"
+            )
+
+    tag_ids = add_ids | remove_ids
+    tags_by_id = {t.id: t for t in session.query(Tag).filter(Tag.id.in_(tag_ids)).all()} if tag_ids else {}
+    missing_tags = tag_ids - tags_by_id.keys()
+    if missing_tags:
+        raise ValueError(f"Tags with ids {missing_tags} do not exist")
+
+    transactions = (
+        session.query(Transaction)
+        .options(selectinload(Transaction.tags))
+        .filter(Transaction.id.in_(ids))
+        .all()
+    )
+    missing_txns = set(ids) - {t.id for t in transactions}
+    if missing_txns:
+        raise ValueError(f"Transactions with ids {sorted(missing_txns)} do not exist")
+
+    skipped_transfers = 0
+    for txn in transactions:
+        if category_id is not None:
+            if txn.is_transfer:
+                skipped_transfers += 1
+            else:
+                txn.category_id = category_id
+                txn.subcategory_id = subcategory_id
+        if tag_ids:
+            kept = [t for t in txn.tags if t.id not in remove_ids]
+            present = {t.id for t in kept}
+            added = [tags_by_id[i] for i in sorted(add_ids) if i not in present]
+            _set_tags(txn, kept + added)
+
+    session.commit()
+    return {"updated": len(transactions), "skipped_transfers": skipped_transfers}
+
+
 TransactionSortField = Literal["date", "amount", "merchant", "account", "category", "subcategory"]
 
 

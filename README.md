@@ -14,6 +14,7 @@ Both work side by side. You can sync some accounts and import CSVs for others.
 - CSV import with built-in adapters (Chase, Capital One, Citi, Discover, Wells Fargo, Bilt) and a generic column mapper for anything else
 - Optional automatic bank sync via SimpleFIN
 - Categories, subcategories, tags, and rules that auto-categorize imported and synced transactions
+- Bulk edit: select many transactions and set their category, subcategory, or tags in one step
 - Split transactions and transfer matching between your own accounts
 - Envelope-style (zero-based) monthly budget
 - Recurring-charge detection

@@ -18,6 +18,8 @@ from backend.app.schemas import (
     TransferUnlinkExisting,
     TransferUnlinkExistingResponse,
     TransferMatchCandidatesResponse,
+    TransactionBulkUpdate,
+    TransactionBulkUpdateOut,
     TransactionCreate,
     TransactionOut,
     TransactionUpdate,
@@ -25,6 +27,7 @@ from backend.app.schemas import (
 from backend.app.transfer_helpers import transfer_pair_to_candidate_out
 from db.models import Subcategory, Transaction
 from services.transaction_service import (
+    bulk_update_transactions,
     create_transaction,
     count_transactions,
     create_transfer,
@@ -204,6 +207,26 @@ def create_transaction_endpoint(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
 
     return _txn_to_out(txn)
+
+
+@router.post("/api/transactions/bulk-update", response_model=TransactionBulkUpdateOut)
+def bulk_update_transactions_endpoint(
+    payload: TransactionBulkUpdate,
+    session: Session = Depends(get_db_session),
+) -> TransactionBulkUpdateOut:
+    try:
+        result = bulk_update_transactions(
+            session,
+            payload.transaction_ids,
+            category_id=payload.category_id,
+            subcategory_id=payload.subcategory_id,
+            add_tag_ids=payload.add_tag_ids,
+            remove_tag_ids=payload.remove_tag_ids,
+        )
+    except ValueError as e:
+        session.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    return TransactionBulkUpdateOut(**result)
 
 
 @router.patch("/api/transactions/{transaction_id}", response_model=TransactionOut)

@@ -17,12 +17,15 @@ import {
   ChevronsUpDown,
   Filter,
   Loader2,
+  Pencil,
   Search,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { AccountOut, CategoryOut, SubcategoryOut, TagOut } from '../../types'
 import type { TransactionRow } from './types'
 import type { TransactionsPagination } from './useTransactions'
+import type { TransactionBulkUpdate } from '../../api/transactions'
+import BulkEditDialog from './BulkEditDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -414,6 +417,8 @@ export type TransactionsTableProps = {
   onProcessRowUpdate: (newRow: TransactionRow) => TransactionRow
   onSaveEdits: () => void
   onDeleteSelected: () => void
+  onBulkUpdate: (change: Omit<TransactionBulkUpdate, 'transaction_ids'>) => Promise<boolean>
+  bulkUpdatePending: boolean
   onLinkCardPayment: () => void
   onUnlinkTransfer: () => void
   getSelectedIds: () => number[]
@@ -467,6 +472,8 @@ export default function TransactionsTable({
   onProcessRowUpdate,
   onSaveEdits,
   onDeleteSelected,
+  onBulkUpdate,
+  bulkUpdatePending,
   onLinkCardPayment,
   onUnlinkTransfer,
   getSelectedIds,
@@ -657,6 +664,9 @@ export default function TransactionsTable({
   })
 
   const selectedCount = getSelectedIds().length
+  const [bulkOpen, setBulkOpen] = useState(false)
+  const selectedRows = useMemo(() => gridRows.filter((r) => rowSelection[String(r.id)]), [gridRows, rowSelection])
+  const anyPending = deletePending || linkCardPaymentPending || unlinkTransferPending || bulkUpdatePending
   const activeFilterCount =
     (fCategory !== 'All' ? 1 : 0) + (fTag !== 'All' ? 1 : 0) + (fAccountId !== null ? 1 : 0) + (showOnlyRecent ? 1 : 0)
 
@@ -769,9 +779,19 @@ export default function TransactionsTable({
               <Button
                 variant="outline"
                 size="sm"
+                onClick={() => setBulkOpen(true)}
+                title="Set category, subcategory, or tags on every selected row"
+                disabled={anyPending || !metaReady}
+              >
+                <Pencil className="h-3.5 w-3.5 mr-1.5" />
+                Edit {selectedCount}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
                 onClick={onLinkCardPayment}
                 title="Select exactly two rows"
-                disabled={selectedCount !== 2 || linkCardPaymentPending || unlinkTransferPending || deletePending || !metaReady}
+                disabled={selectedCount !== 2 || anyPending || !metaReady}
               >
                 Link as transfer
               </Button>
@@ -780,7 +800,7 @@ export default function TransactionsTable({
                 size="sm"
                 onClick={onUnlinkTransfer}
                 title="Select exactly two rows"
-                disabled={selectedCount !== 2 || unlinkTransferPending || linkCardPaymentPending || deletePending || !metaReady}
+                disabled={selectedCount !== 2 || anyPending || !metaReady}
               >
                 Unlink
               </Button>
@@ -789,13 +809,13 @@ export default function TransactionsTable({
                 size="sm"
                 className="text-destructive hover:text-destructive"
                 onClick={onDeleteSelected}
-                disabled={deletePending || linkCardPaymentPending || unlinkTransferPending || !metaReady}
+                disabled={anyPending || !metaReady}
               >
                 Delete
               </Button>
             </>
           ) : (
-            <span className="hidden text-xs text-muted-foreground lg:inline">Select rows to link, split, or delete</span>
+            <span className="hidden text-xs text-muted-foreground lg:inline">Select rows to edit, link, split, or delete</span>
           )}
           <SaveStatus
             pending={savePending}
@@ -861,6 +881,18 @@ export default function TransactionsTable({
       </div>
 
       <TablePaginationFooter pagination={pagination} />
+
+      <BulkEditDialog
+        open={bulkOpen && selectedRows.length > 0}
+        onOpenChange={setBulkOpen}
+        rows={selectedRows}
+        categories={categories}
+        subcategoriesByCategory={subcategoriesByCategory}
+        tags={tags}
+        busy={savePending}
+        pending={bulkUpdatePending}
+        onApply={onBulkUpdate}
+      />
     </div>
   )
 }

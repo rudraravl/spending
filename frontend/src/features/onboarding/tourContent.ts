@@ -50,7 +50,7 @@ export const TOUR_FEATURES: TourFeature[] = [
     icon: ArrowLeftRight,
     summary:
       'Search, categorize, tag, and split activity across every account. Add one-off entries by hand and mark transfers between your own accounts so they don’t count as spending.',
-    tip: 'Click a category to change it. Use Add transaction for cash purchases, and Transfers for money moved between your own accounts.',
+    tip: 'Click a category to change it, or select several rows and choose Edit to change them all at once. Use Add transaction for cash purchases, and Transfers for money moved between your own accounts.',
   },
   {
     id: 'import',

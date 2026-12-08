@@ -7,12 +7,14 @@ import { getCategories, getSubcategories } from '../../api/categories'
 import { getTags } from '../../api/tags'
 import { linkExistingTransfer, unlinkExistingTransfer } from '../../api/transfers'
 import {
+  bulkUpdateTransactions,
   deleteTransaction,
   getTransactionCount,
   getTransactionSplits,
   getTransactions,
   patchTransaction,
   putTransactionSplits,
+  type TransactionBulkUpdate,
   type TransactionSortField,
 } from '../../api/transactions'
 import { useDebouncedValue } from '@/hooks/use-debounced-value'
@@ -495,6 +497,47 @@ export function useTransactions() {
     },
   })
 
+  // Saves pending cell edits first so autosave can't later overwrite the bulk change with stale values.
+  const bulkUpdateMutation = useMutation({
+    mutationFn: async ({ change, pending }: { change: TransactionBulkUpdate; pending: Map<number, TransactionRow> }) => {
+      if (pending.size > 0) await persistEdits(pending)
+      return bulkUpdateTransactions(change)
+    },
+    onSuccess: async (result, { pending }) => {
+      setError(null)
+      setFailedEdits(null)
+      await invalidateTransactionData(queryClient)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.tags() })
+      setEdits((prev) => {
+        const next = new Map(prev)
+        for (const [id, row] of pending) if (next.get(id) === row) next.delete(id)
+        return next
+      })
+      const n = result.updated
+      const skipped =
+        result.skipped_transfers > 0
+          ? ` · ${result.skipped_transfers} transfer${result.skipped_transfers === 1 ? '' : 's'} kept ${result.skipped_transfers === 1 ? 'its' : 'their'} category`
+          : ''
+      toast.success(`Updated ${n} transaction${n === 1 ? '' : 's'}${skipped}`)
+    },
+    onError: (e: unknown) => {
+      setError(e instanceof Error ? e.message : 'Bulk edit failed')
+    },
+  })
+
+  /** Resolves to true when the change was saved, so the dialog knows to close. */
+  async function bulkUpdateSelected(change: Omit<TransactionBulkUpdate, 'transaction_ids'>): Promise<boolean> {
+    const ids = getSelectedIds()
+    if (ids.length === 0 || !metaReady) return false
+    setError(null)
+    try {
+      await bulkUpdateMutation.mutateAsync({ change: { ...change, transaction_ids: ids }, pending: new Map(edits) })
+      return true
+    } catch {
+      return false
+    }
+  }
+
   const saveSplitsMutation = useMutation({
     mutationFn: async () => {
       await putTransactionSplits(splitTxnId, splitRows)
@@ -510,18 +553,19 @@ export function useTransactions() {
   })
 
   function saveDirtyEdits() {
-    if (edits.size === 0 || !metaReady || saveDirtyEditsMutation.isPending) return
+    if (edits.size === 0 || !metaReady || saveDirtyEditsMutation.isPending || bulkUpdateMutation.isPending) return
     setError(null)
     saveDirtyEditsMutation.mutate(new Map(edits))
   }
 
   // Autosave: cells commit on blur / pick, then this saves shortly after the last change.
   const { mutate: mutateSave, isPending: savePending } = saveDirtyEditsMutation
+  const bulkPending = bulkUpdateMutation.isPending
   useEffect(() => {
-    if (edits.size === 0 || !metaReady || savePending || edits === failedEdits) return
+    if (edits.size === 0 || !metaReady || savePending || bulkPending || edits === failedEdits) return
     const t = window.setTimeout(() => mutateSave(new Map(edits)), AUTOSAVE_DELAY_MS)
     return () => window.clearTimeout(t)
-  }, [edits, metaReady, savePending, failedEdits, mutateSave])
+  }, [edits, metaReady, savePending, bulkPending, failedEdits, mutateSave])
 
   // Flush anything still pending when leaving the page (navigation or tab close).
   const flushRef = useRef<() => void>(() => {})
@@ -640,6 +684,8 @@ export function useTransactions() {
       saveFailed: failedEdits != null && failedEdits === edits,
       lastSavedAt,
       deletePending: deleteSelectedMutation.isPending,
+      bulkUpdateSelected,
+      bulkUpdatePending: bulkUpdateMutation.isPending,
       linkCardPayment,
       linkCardPaymentPending: linkCardPaymentMutation.isPending,
       unlinkTransfer,

@@ -149,6 +149,19 @@ class TransactionUpdate(BaseModel):
     tag_ids: list[int] | None = None
 
 
+class TransactionBulkUpdate(BaseModel):
+    transaction_ids: list[int]
+    category_id: int | None = None
+    subcategory_id: int | None = None
+    add_tag_ids: list[int] = []
+    remove_tag_ids: list[int] = []
+
+
+class TransactionBulkUpdateOut(BaseModel):
+    updated: int
+    skipped_transfers: int
+
+
 class TransferCreate(BaseModel):
     from_account_id: int
     to_account_id: int

@@ -249,11 +249,26 @@ class CsvPreviewResponse(BaseModel):
     inferred_date_range: CsvInferredDateRange | None = None
 
 
+class ImportDuplicateTxnBrief(BaseModel):
+    id: int
+    date: Date
+    amount: float
+    merchant: str
+
+
+class ImportPossibleDuplicateOut(BaseModel):
+    """A newly imported row that looks like an earlier row the bank re-dated."""
+
+    new: ImportDuplicateTxnBrief
+    existing: ImportDuplicateTxnBrief
+
+
 class CsvImportResult(BaseModel):
     num_imported: int
     skipped: list[dict[str, object]] = []
     imported_transaction_ids: list[int] = []
     transfer_match_candidates: list[TransferMatchCandidateOut] = []
+    possible_duplicates: list[ImportPossibleDuplicateOut] = []
 
 
 class PaymentsHoldoutResponse(BaseModel):

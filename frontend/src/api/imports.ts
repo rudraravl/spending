@@ -8,11 +8,16 @@ export type CsvPreview = {
   inferred_date_range: { min_date: string; max_date: string } | null
 }
 
+type ImportDuplicateTxnBrief = { id: number; date: string; amount: number; merchant: string }
+
+export type ImportPossibleDuplicate = { new: ImportDuplicateTxnBrief; existing: ImportDuplicateTxnBrief }
+
 export type CsvImportResult = {
   num_imported: number
   skipped: Array<{ date?: string; amount?: number; merchant?: string; reason?: string }>
   imported_transaction_ids: number[]
   transfer_match_candidates: TransferMatchCandidate[]
+  possible_duplicates?: ImportPossibleDuplicate[]
 }
 
 export const getImportAdapters = () => apiGet<string[]>('/api/import/adapters')

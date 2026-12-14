@@ -11,8 +11,15 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, s
 from sqlalchemy.orm import Session
 
 from backend.app.deps import get_db_session
-from backend.app.schemas import CsvImportResult, CsvInferredDateRange, CsvPreviewResponse
+from backend.app.schemas import (
+    CsvImportResult,
+    CsvInferredDateRange,
+    CsvPreviewResponse,
+    ImportDuplicateTxnBrief,
+    ImportPossibleDuplicateOut,
+)
 from backend.app.transfer_helpers import transfer_pair_to_candidate_out
+from db.models import Transaction
 from services.import_service import get_available_adapters, import_csv, preview_csv
 from services.transfer_matching_service import find_transfer_match_candidates
 
@@ -71,6 +78,10 @@ def _rows_to_preview_records(df: pd.DataFrame, limit: int) -> list[dict[str, obj
     for row in df.head(limit).to_dict(orient="records"):
         records.append({k: _jsonify_df_value(v) for k, v in row.items()})
     return records
+
+
+def _duplicate_brief(txn: Transaction) -> ImportDuplicateTxnBrief:
+    return ImportDuplicateTxnBrief(id=int(txn.id), date=txn.date, amount=float(txn.amount), merchant=str(txn.merchant))
 
 
 def _save_upload_to_temp_csv(upload: UploadFile) -> str:
@@ -210,8 +221,17 @@ def import_csv_endpoint(
             if outcome.imported_transaction_ids
             else []
         )
+        possible_duplicates: list[ImportPossibleDuplicateOut] = []
+        for pair in outcome.possible_duplicates:
+            new = session.get(Transaction, pair.new_transaction_id)
+            existing = session.get(Transaction, pair.existing_transaction_id)
+            if new is not None and existing is not None:
+                possible_duplicates.append(
+                    ImportPossibleDuplicateOut(new=_duplicate_brief(new), existing=_duplicate_brief(existing))
+                )
         return CsvImportResult(
             num_imported=outcome.num_imported,
+            possible_duplicates=possible_duplicates,
             skipped=outcome.skipped,
             imported_transaction_ids=outcome.imported_transaction_ids,
             transfer_match_candidates=[

@@ -4,7 +4,14 @@ import { motion } from 'framer-motion'
 import { CheckCircle2, Upload } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { TransferMatchCandidate } from '../api/transfers'
-import { getImportAdapters, importCsv, previewCsv, type CsvImportResult, type CsvPreview } from '../api/imports'
+import {
+  getImportAdapters,
+  importCsv,
+  previewCsv,
+  type CsvImportResult,
+  type CsvPreview,
+  type ImportPossibleDuplicate,
+} from '../api/imports'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { invalidateTransactionData, queryKeys } from '../queryKeys'
 import { getAccounts } from '../api/accounts'
@@ -23,6 +30,7 @@ import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components
 import { columnLooksNumeric, cycleSort, sortByColumn, type ColumnSortState } from '@/lib/tableSort'
 
 import TransferMatchDialog, { type TransferReviewSummary } from '@/features/transfers/TransferMatchDialog'
+import PossibleDuplicatesReview from '@/features/import/PossibleDuplicatesReview'
 import type { AccountOut } from '../types'
 import PageHeader from '@/components/PageHeader'
 import PageTip from '@/features/onboarding/PageTip'
@@ -44,6 +52,8 @@ type ImportOutcome = {
   duplicates: number
   failed: number
   linked: number
+  possibleDuplicates: ImportPossibleDuplicate[]
+  duplicatesRemoved: number
 }
 
 const pluralize = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`
@@ -189,6 +199,8 @@ export default function ImportCsvPage() {
         duplicates,
         failed: res.skipped.length - duplicates,
         linked: 0,
+        possibleDuplicates: res.possible_duplicates ?? [],
+        duplicatesRemoved: 0,
       })
 
       // The file is consumed: clear it so the preview gives way to the result.
@@ -515,8 +527,21 @@ export default function ImportCsvPage() {
                           Linked {pluralize(importOutcome.linked, 'transfer')}.
                         </p>
                       ) : null}
+                      {importOutcome.duplicatesRemoved > 0 ? (
+                        <p className="text-sm text-muted-foreground">
+                          Removed {pluralize(importOutcome.duplicatesRemoved, 'duplicate')}.
+                        </p>
+                      ) : null}
                     </div>
                   </div>
+                  {importOutcome.possibleDuplicates.length > 0 ? (
+                    <PossibleDuplicatesReview
+                      duplicates={importOutcome.possibleDuplicates}
+                      onDone={(removed) =>
+                        setImportOutcome((prev) => (prev ? { ...prev, duplicatesRemoved: removed } : prev))
+                      }
+                    />
+                  ) : null}
                   {importOutcome.account ? (
                     <Button variant="outline" size="sm" asChild>
                       <Link to={`/accounts/${importOutcome.account.id}`}>View {importOutcome.account.name}</Link>

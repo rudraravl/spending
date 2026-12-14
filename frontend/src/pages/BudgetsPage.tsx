@@ -211,7 +211,13 @@ export default function BudgetsPage() {
                   <DropdownMenuSeparator />
                   <QuickItem
                     label="Fund targets"
-                    detail={cents(data.totals.underfunded) > 0 ? `${usd(data.totals.underfunded)} needed` : 'All met'}
+                    detail={
+                      !data.rows.some((r) => r.target != null)
+                        ? 'No targets set'
+                        : cents(data.totals.underfunded) > 0
+                          ? `${usd(data.totals.underfunded)} needed`
+                          : 'All met'
+                    }
                     disabled={cents(data.totals.underfunded) === 0}
                     onSelect={() => quick('targets')}
                   />
